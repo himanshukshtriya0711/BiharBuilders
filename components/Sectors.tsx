@@ -81,6 +81,7 @@ export function Sectors() {
           {sectors.map((s, i) => (
             <li
               key={s.name}
+              id={`sector-${s.name.toLowerCase().replace(/\s+/g, "-")}`}
               data-on={i === on}
               onMouseEnter={() => setOn(i)}
               className="row group border-t border-navy/20 py-7 last:border-b md:py-10"

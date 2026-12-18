@@ -70,7 +70,12 @@ export type Stage = {
   still(o: { t: number; p: number[]; l: number[]; f: number; clay?: boolean }): void;
 };
 
-export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }): Stage {
+export function createStage(canvas: HTMLCanvasElement, opts: {
+    lite: boolean;
+    progress?: (v: number) => void;
+    /** Where the lobby photograph lands on screen, in CSS pixels, so the page can lay a sharp copy over it. */
+    photo?: (r: { x: number; y: number; w: number; h: number }) => void;
+  }): Stage {
   let lite = opts.lite;
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -81,6 +86,7 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.localClippingEnabled = true;
+  renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
 
   // Integrated and software GPUs take the direct path, without post-processing
   const gl = renderer.getContext();
@@ -95,10 +101,29 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
   const manager = new THREE.LoadingManager();
   const loaded = new Promise<void>((res) => {
     manager.onLoad = () => res();
+    manager.onProgress = (_, done, total) => opts.progress?.((done / total) * 0.7);
   });
-  const loader = new THREE.TextureLoader(manager);
+  // Pictures are decoded off the main thread, so the preloader keeps moving
+  const pictures: THREE.Texture[] = [];
+  const picture = (url: string, done: (x: THREE.Texture) => void) => {
+    const x = new THREE.Texture();
+    x.flipY = false;
+    pictures.push(x);
+    manager.itemStart(url);
+    fetch(url)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(url))))
+      .then((b) => createImageBitmap(b, { imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none" }))
+      .then((image) => {
+        x.image = image;
+        x.needsUpdate = true;
+        done(x);
+      })
+      .catch(() => manager.itemError(url))
+      .finally(() => manager.itemEnd(url));
+    return x;
+  };
   const tex = (url: string, srgb = true, wrap = true) => {
-    const x = loader.load(url, () => {
+    const x = picture(url, () => {
       dirty = true;
     });
     if (srgb) x.colorSpace = THREE.SRGBColorSpace;
@@ -108,7 +133,7 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
   };
 
   /* Light ------------------------------------------------------------ */
-  const env = loader.load("/scene/env.jpg", (x) => {
+  const env = picture("/scene/env.jpg", (x) => {
     x.mapping = THREE.EquirectangularReflectionMapping;
     x.colorSpace = THREE.SRGBColorSpace;
     scene.environment = x;
@@ -414,7 +439,7 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
   });
   const portalMat = new THREE.ShaderMaterial({
     uniforms: {
-      map: { value: tex("/scene/lobby.webp", true, false) },
+      map: { value: tex(lite || window.innerWidth < 900 ? "/scene/lobby-sm.webp" : "/scene/lobby.webp", true, false) },
       uPlane: { value: new THREE.Vector4(0, 2.4, -3, 10) },
       uLit: { value: 0 },
       uPan: { value: 0 },
@@ -587,7 +612,21 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
     const h = Math.max(vh, (vh * aspect) / 1.5) * 1.06;
     portalMat.uniforms.uPlane.value.set(0, 2.25 + h * 0.02, DOOR.z + 0.3 - depth, h);
     portalMat.uniforms.uPan.value = lerp(-0.012, 0.02, push) + ptr.x * 0.006 * inside;
+
+    if (opts.photo && t > 0.88) {
+      const pl = portalMat.uniforms.uPlane.value;
+      const pan = portalMat.uniforms.uPan.value;
+      camera.updateMatrixWorld();
+      const a = corner.set(pl.x - (0.5 + pan) * 1.5 * pl.w, pl.y + pl.w / 2, pl.z).project(camera);
+      const ax = a.x;
+      const ay = a.y;
+      const b = corner.set(pl.x + (0.5 - pan) * 1.5 * pl.w, pl.y - pl.w / 2, pl.z).project(camera);
+      const w = canvas.clientWidth;
+      const hh = canvas.clientHeight;
+      opts.photo({ x: ((ax + 1) / 2) * w, y: ((1 - ay) / 2) * hh, w: ((b.x - ax) / 2) * w, h: ((ay - b.y) / 2) * hh });
+    }
   }
+  const corner = new THREE.Vector3();
 
   function resize() {
     const w = canvas.clientWidth || window.innerWidth;
@@ -607,12 +646,13 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
     dirty = true;
   }
 
+  let live = false; // nothing is drawn until every shader is ready
   let prev = 0;
   let slow = 0;
   function frame(now: number) {
     if (dead) return;
     requestAnimationFrame(frame);
-    if (!on) {
+    if (!on || !live) {
       prev = 0;
       return;
     }
@@ -656,8 +696,22 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
 
   // Draw every chapter once behind the poster, so no shader compiles and no
   // texture uploads while the visitor is scrolling
+  const breath = () => new Promise((r) => requestAnimationFrame(r));
+  setTimeout(() => (live = true), 16000);
   const ready = loaded.then(async () => {
-    for (const at of [0.16, 0.34, 0.46, 0.58, 0.7, 0.82, 0.95]) {
+    for (const x of pictures) {
+      if (dead) return;
+      if (x.image) renderer.initTexture(x);
+      await breath();
+    }
+    // Let the driver compile in parallel first, against the target we draw to
+    if (composer) renderer.setRenderTarget(composer.readBuffer);
+    const compiling = renderer.compileAsync(scene, camera);
+    renderer.setRenderTarget(null);
+    await Promise.race([compiling, new Promise((r) => setTimeout(r, 12000))]);
+    opts.progress?.(0.78);
+    const tour = [0.16, 0.34, 0.46, 0.58, 0.7, 0.82, 0.95];
+    for (const at of tour) {
       if (dead) return;
       const now = t;
       t = at;
@@ -668,8 +722,10 @@ export function createStage(canvas: HTMLCanvasElement, opts: { lite: boolean }):
       t = now;
       apply();
       dirty = true;
-      await new Promise((r) => requestAnimationFrame(r));
+      opts.progress?.(0.78 + 0.2 * ((tour.indexOf(at) + 1) / tour.length));
+      await breath();
     }
+    live = true;
   });
 
   return {

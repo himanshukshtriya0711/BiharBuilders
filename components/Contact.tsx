@@ -60,7 +60,7 @@ export function Contact() {
   ];
 
   return (
-    <section ref={root} id="contact" data-nav="light" className="relative z-10 overflow-x-clip bg-royal text-white">
+    <section ref={root} id="contact" data-nav="light" className="relative z-10 overflow-x-clip bg-navy text-white">
       <div className="gutter pb-24 pt-32 md:pb-36 md:pt-52">
         <h2 className="big display text-[12.6vw] !leading-[0.94] md:text-[9.4vw]">
           <span className="l1 block">Have a vision?</span>
@@ -109,7 +109,7 @@ export function Contact() {
               <textarea name="message" rows={3} className="field resize-y" />
             </label>
             <div className="sm:col-span-2">
-              <button type="submit" className="pill h-14 w-full bg-white px-8 text-[1.05rem] text-navy hover:bg-navy hover:text-white">
+              <button type="submit" className="pill h-14 w-full bg-white px-8 text-[1.05rem] text-navy hover:bg-mist">
                 Start a project
               </button>
               <p role="status" className="mt-4 min-h-6 max-w-[60ch]">{note}</p>

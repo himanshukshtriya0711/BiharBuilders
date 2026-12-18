@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { gsap, ScrollTrigger, reduced } from "@/lib/gsap";
+import { boot, landed, opened } from "@/lib/boot";
 import { Letters } from "@/components/Letters";
 import type { Stage } from "./stage";
 
@@ -57,6 +58,7 @@ export function Film() {
   const root = useRef<HTMLElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [still, setStill] = useState(false);
+  const [lobby, setLobby] = useState(false);
 
   useEffect(() => {
     if (reduced()) {
@@ -72,6 +74,7 @@ export function Film() {
 
     const ctx = gsap.context(() => {
       const rail = q("[data-chapter]");
+      const photo = q(".photo")[0] as HTMLElement;
       const tl = gsap.timeline({
         defaults: { ease: "none" },
         scrollTrigger: {
@@ -82,6 +85,10 @@ export function Film() {
           onUpdate: (s) => {
             film = Math.min(1, s.progress / FILM_END);
             stage?.set(film);
+            if (film > 0.5) setLobby(true);
+            // Once the camera is through the doors, the photograph itself takes
+            // over from its texture, at the screen's own resolution
+            photo.style.opacity = String(gsap.utils.clamp(0, 1, (film - 0.905) / 0.02));
             let on = 0;
             chapters.forEach(([, , from], i) => {
               if (film >= from) on = i;
@@ -140,14 +147,22 @@ export function Film() {
     }, el);
 
     const start = async () => {
-      const { createStage } = await import("./stage");
+      const mod = await import("./stage").catch(() => null);
       if (gone) return;
+      boot.set(0.08);
       try {
-        stage = createStage(canvas.current!, {
+        if (!mod) throw new Error("The film could not be loaded");
+        stage = mod.createStage(canvas.current!, {
           lite: window.matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency || 8) <= 4,
+          progress: (v) => boot.set(0.08 + v * 0.92),
+          photo: (r) => {
+            const p = el.querySelector<HTMLElement>(".photo");
+            if (p) p.style.cssText += `;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`;
+          },
         });
       } catch {
         setStill(true);
+        boot.set(1);
         return;
       }
       const s = stage;
@@ -162,17 +177,21 @@ export function Film() {
       window.addEventListener("pointermove", move, { passive: true });
       cleanup.push(() => io.disconnect(), () => ro.disconnect(), () => window.removeEventListener("pointermove", move));
 
-      await Promise.race([s.ready, new Promise((r) => setTimeout(r, 9000))]);
+      await Promise.race([s.ready, new Promise((r) => setTimeout(r, 16000))]);
+      boot.set(1);
+      await opened.passed;
       if (gone) return;
-      // Entrance: plot appears, drawing grows out of it, name lands last
+      // Entrance: the plot appears and the drawing grows out of it. The name is
+      // the one the preloader built, so it is simply there once that one lands.
       const k = { v: 0 };
       const intro = gsap.timeline();
       intro
         .to(q(".poster"), { opacity: 0, duration: 0.9, ease: "power1.inOut" })
         .to(k, { v: 1, duration: 2.4, ease: "power2.inOut", onUpdate: () => s.intro(k.v) }, 0.25)
-        .fromTo(q(".wordmark .rise"), { y: 0, yPercent: 112 }, { yPercent: 0, duration: 1.2, ease: "expo.out", stagger: 0.035 }, 0.5)
-        .fromTo(q(".hero-in"), { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.9, ease: "power3.out", stagger: 0.12 }, 1.15);
+        .fromTo(q(".hero-in"), { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.9, ease: "power3.out", stagger: 0.12 }, 1);
       cleanup.push(() => intro.kill());
+      await landed.passed;
+      if (!gone) gsap.set(q(".wordmark .rise"), { opacity: 1 });
     };
     start();
 
@@ -208,6 +227,9 @@ export function Film() {
       <div className="sticky top-0 h-svh overflow-hidden">
         <div className="frame absolute inset-0 overflow-hidden will-change-[clip-path] bg-navy">
           <canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-hidden="true" />
+          <div className="photo pointer-events-none absolute opacity-0" aria-hidden="true">
+            {lobby && <Image src="/images/film-lobby.jpg" alt="" fill quality={82} sizes="(max-aspect-ratio: 1/1) 400vw, 135vw" className="object-fill" />}
+          </div>
           <div className="poster absolute inset-0">
             <Image src="/images/still-plot.jpg" alt="" fill priority sizes="(max-width:767px) 80vh, max(100vw, 150vh)" className="object-cover" />
           </div>
@@ -222,8 +244,8 @@ export function Film() {
                 <span key={w} aria-hidden="true" className="whitespace-nowrap">
                   {[...w].map((c, i) => (
                     <span key={i} className="c">
-                      <span className="inline-block overflow-hidden pb-[0.04em] align-top">
-                        <span className="rise inline-block" style={{ transform: "translate(0, 112%)" }}>
+                      <span className="inline-block pb-[0.04em] align-top">
+                        <span className="rise inline-block opacity-0">
                           {c}
                         </span>
                       </span>

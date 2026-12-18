@@ -66,10 +66,10 @@ export function Interiors() {
   }, []);
 
   return (
-    <section ref={root} id="interiors" data-nav="light" className="relative h-[720svh] bg-royal motion-reduce:h-auto">
+    <section ref={root} id="interiors" data-nav="light" className="relative h-[720svh] bg-navy motion-reduce:h-auto">
       <div className="sticky top-0 h-svh overflow-hidden motion-reduce:static motion-reduce:h-auto">
         <div className="intro gutter absolute inset-x-0 top-[14svh] text-center text-white motion-reduce:static motion-reduce:py-20">
-          <h2 className="display mx-auto max-w-[15ch] text-[11.5vw] md:text-[clamp(2.6rem,5.6vw,6.4rem)]">Then we design the inside</h2>
+          <h2 className="display mx-auto max-w-[15ch] text-[11.5vw] !leading-[1.1] !tracking-[-0.015em] md:text-[clamp(2.6rem,5.6vw,6.4rem)]">Then we design the inside</h2>
         </div>
         {rooms.map((r, i) => (
           <div key={r.name} className="room absolute inset-0 overflow-hidden will-change-[clip-path] motion-reduce:relative motion-reduce:h-[80svh]" style={{ zIndex: i + 1 }}>

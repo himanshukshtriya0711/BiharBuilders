@@ -16,7 +16,12 @@ export const viewport: Viewport = { themeColor: "#092c50" };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${sora.variable} ${inter.variable}`}>
-      <body>{children}</body>
+      <body>
+        <noscript>
+          <style>{"#loader{display:none}.rise{opacity:1!important}"}</style>
+        </noscript>
+        {children}
+      </body>
     </html>
   );
 }
